@@ -1,0 +1,20 @@
+# EXAMPLE card: illustrative numbers, check them against your card's current T&C.
+id: hsbc-live-plus
+name: HSBC Live+
+kind: credit
+bank: hsbc
+network: visa
+actual_account: HSBC Live+ CC
+statement_day: 22
+due_days: 18
+reward: { type: cashback }
+earn:
+  - name: 10% dining & grocery
+    categories: [dining, grocery]
+    rate: 0.10
+    cap: { amount: 1000, period: statement }
+  - name: excluded
+    categories: [fuel, rent, wallet, govt, insurance, utilities]
+    rate: 0
+  - name: 1.5% everything else
+    rate: 0.015

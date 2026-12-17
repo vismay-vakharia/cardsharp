@@ -1,0 +1,27 @@
+# EXAMPLE offers: illustrative only. Add real ones as you see them; expired ones are ignored.
+# Usage is counted from #cm-offer-<id> tags that quick log writes into Actual notes.
+- id: croma-hdfc-dec
+  merchants: [croma]
+  eligible: { banks: [hdfc], kinds: [credit] }
+  min_txn: 30000
+  discount: { percent: 10, max: 4000 }
+  mode: instant
+  valid: [2026-12-01, 2026-12-31]
+  max_uses: 1
+
+- id: amazon-sbi-sale
+  merchants: [amazon]
+  eligible: { banks: [sbi], kinds: [credit] }
+  min_txn: 5000
+  discount: { percent: 10, max: 1500 }
+  mode: instant
+  valid: [2026-12-10, 2026-12-20]
+
+- id: swiggy-visa
+  merchants: [swiggy]
+  eligible: { networks: [visa] }
+  min_txn: 400
+  discount: { flat: 100 }
+  mode: instant
+  valid: [2026-12-01, 2027-03-31]
+  stacks: true   # network offer, applies on top of a bank offer

@@ -1,0 +1,9 @@
+# EXAMPLE debit card: no rewards of its own, but bank/network offers can still make it the best pick.
+id: axis-debit
+name: Axis Debit
+kind: debit
+bank: axis
+network: rupay
+reward: { type: cashback }
+earn:
+  - { name: no rewards, rate: 0 }

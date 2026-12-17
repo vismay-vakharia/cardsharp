@@ -1,0 +1,27 @@
+# Merchant tags used by card rules and offers.
+#   category: spend category the merchant belongs to
+#   payee:    case-insensitive regex tried on the payee and the raw bank description in Actual
+#   channel:  default channel when a transaction doesn't say (online | offline | upi | forex)
+merchants:
+  amazon: { category: shopping, channel: online, payee: "amazon|amzn" }
+  flipkart: { category: shopping, channel: online, payee: "flipkart" }
+  myntra: { category: shopping, channel: online, payee: "myntra" }
+  croma: { category: electronics, payee: "croma|infiniti retail" }
+  reliance-digital: { category: electronics, payee: "reliance digital" }
+  swiggy: { category: dining, channel: online, payee: "swiggy" }
+  zomato: { category: dining, channel: online, payee: "zomato" }
+  bigbasket: { category: grocery, channel: online, payee: "bigbasket|innovative retail" }
+  blinkit: { category: grocery, channel: online, payee: "blinkit|grofers" }
+  dmart: { category: grocery, channel: offline, payee: "dmart|avenue supermarts" }
+  hpcl: { category: fuel, channel: offline, payee: "hpcl|hindustan petroleum" }
+
+# Fallback when no merchant matched: Actual category name -> spend category.
+categories_from_actual:
+  Groceries: grocery
+  Eating Out: dining
+  Fuel: fuel
+  Rent: rent
+  Utilities: utilities
+  Insurance: insurance
+  Taxes: govt
+  Wallet Loads: wallet

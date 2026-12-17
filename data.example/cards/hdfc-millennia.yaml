@@ -1,0 +1,29 @@
+# EXAMPLE card: illustrative numbers, check them against your card's current T&C.
+id: hdfc-millennia
+name: HDFC Millennia
+kind: credit
+bank: hdfc
+network: mastercard
+actual_account: HDFC Millennia CC   # exact account name in Actual
+statement_day: 15
+due_days: 20
+anniversary: 2024-03-10
+reward: { type: cashback }
+earn: # first match wins: put exclusions and specific rules before the base rule
+  - name: 5% partners
+    merchants: [amazon, flipkart, myntra, swiggy, zomato]
+    rate: 0.05
+    cap: { amount: 1000, period: statement }
+  - name: excluded
+    categories: [fuel, rent, wallet, govt, insurance]
+    rate: 0
+  - name: 1% everything else
+    rate: 0.01
+    min_txn: 100
+    cap: { amount: 1000, period: statement }
+milestones:
+  - { name: quarterly voucher, spend: 100000, period: quarter, value: 1000, exclude: [fuel, rent, wallet] }
+  - { name: annual fee waiver, spend: 100000, period: anniversary_year, value: 1180 }
+fees:
+  - { name: rent fee, categories: [rent], percent: 1 }
+  - { name: forex markup, channels: [forex], percent: 4.13 }

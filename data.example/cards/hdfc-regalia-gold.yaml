@@ -1,0 +1,33 @@
+# EXAMPLE points card: illustrative numbers, check them against your card's current T&C.
+id: hdfc-regalia-gold
+name: HDFC Regalia Gold
+kind: credit
+bank: hdfc
+network: visa
+tier: infinite
+actual_account: HDFC Regalia Gold CC
+statement_day: 28
+due_days: 20
+anniversary: 2025-01-05
+reward:
+  type: points
+  value_per_point: 0.5            # what you usually redeem at (₹ per point)
+  redemptions: { statement: 0.2, smartbuy-flights: 0.5, airmiles: 0.5 }
+earn:
+  - name: 5X partner brands (bonus)   # stacks on the base rule below; the cap covers only the bonus
+    merchants: [myntra, reliance-digital]
+    points: 16
+    per: 150
+    bonus: true
+    cap: { amount: 5000, period: calendar_month }
+  - name: excluded
+    categories: [fuel, rent, wallet, govt]
+    points: 0
+    per: 150
+  - name: base
+    points: 4
+    per: 150
+milestones:
+  - { name: quarterly ₹1.5L voucher, spend: 150000, period: quarter, value: 1500, exclude: [rent, wallet] }
+fees:
+  - { name: forex markup, channels: [forex], percent: 2.36 }

@@ -1,0 +1,27 @@
+# EXAMPLE card: illustrative numbers, check them against your card's current T&C.
+id: sbi-cashback
+name: SBI Cashback
+kind: credit
+bank: sbi
+network: visa
+actual_account: SBI Cashback CC
+statement_day: 3
+due_days: 20
+anniversary: 2025-07-21
+reward: { type: cashback }
+earn:
+  - name: excluded
+    categories: [fuel, rent, wallet, govt, insurance, utilities]
+    rate: 0
+  - name: 1% offline
+    channels: [offline]
+    rate: 0.01
+    cap: { amount: 5000, period: statement, group: all }   # one cap shared by both rules
+  - name: 5% online (or channel unknown)   # bank-imported rows have no channel; this card is mostly used online
+    rate: 0.05
+    cap: { amount: 5000, period: statement, group: all }
+milestones:
+  - { name: annual fee waiver, spend: 200000, period: anniversary_year, value: 1179 }
+fees:
+  - { name: rent fee, categories: [rent], percent: 1 }
+  - { name: forex markup, channels: [forex], percent: 4.13 }
