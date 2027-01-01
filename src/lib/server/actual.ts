@@ -95,6 +95,7 @@ export const loadTransactions = (cfg: Config, since: string, until: string) =>
     type Row = Pick<Txn, "date" | "amount" | "payee" | "raw">;
     const skipped: Record<string, Row[]> = {};
     const credits: Record<string, Row[]> = {};
+    const opened: Record<string, string> = {}; // the account's oldest row, opening balance included
     for (const card of cfg.cards) {
       if (!card.actual_account) continue;
       try {
@@ -106,12 +107,16 @@ export const loadTransactions = (cfg: Config, since: string, until: string) =>
         txns[card.id] = [];
         skipped[card.id] = [];
         credits[card.id] = [];
+        if (rows.length)
+          opened[card.id] = rows.reduce((a, t) => (t.date < a ? t.date : a), until);
         for (const t of rows) {
           // Transfers are card bill payments: skipped, except a debit card paying a bill (its actual_match decides).
           if (
             (t.transfer_id && !card.actual_match) ||
             t.starting_balance_flag ||
-            t.is_child
+            named(t.category) === "Starting Balances" || // accounts opened by an import have no flag
+            t.is_child ||
+            !t.amount // zero-amount memo lines, e.g. the original amount of a foreign purchase
           )
             continue;
           const payee =
@@ -150,7 +155,7 @@ export const loadTransactions = (cfg: Config, since: string, until: string) =>
         warnings.push(`${card.id}: ${(e as Error).message}`);
       }
     }
-    return { txns, warnings, balances, skipped, credits };
+    return { txns, warnings, balances, skipped, credits, opened };
   });
 
 export const listCategories = () =>

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isMap, parse, parseDocument, stringify } from 'yaml';
 import { z } from 'zod';
-import { Balances, Card, categoriesOf, Merchants, Offer, type Config } from '../schema';
+import { Balances, Card, categoriesOf, Deliberate, Merchants, Offer, Received, type Config } from '../schema';
 
 if (fs.existsSync('.env')) process.loadEnvFile('.env'); // dev; Docker passes env directly
 
@@ -75,6 +75,7 @@ export function loadConfig(dir = DATA_DIR, overrides: Record<string, string> = {
 		for (const id of o.eligible.cards ?? []) if (!ids.has(id)) errors.push(`offer ${o.id}: unknown card "${id}"`);
 	}
 	for (const [id, m] of Object.entries(merchants.merchants)) {
+		for (const c of m.cards ?? []) if (!ids.has(c)) errors.push(`merchants.yaml ${id}: unknown card "${c}"`);
 		try {
 			if (m.payee) new RegExp(m.payee, 'i');
 		} catch {
@@ -146,21 +147,55 @@ export function applyFix(fix: Fix, dir = DATA_DIR) {
 	saveRule('merchants.yaml', doc.toString({ lineWidth: 0 }), version, dir);
 }
 
-// ---------- points balances (written from the dashboard) ----------
+// ---------- balances and received rewards (written from the dashboard and the Rewards page) ----------
 
-const balancesFile = (dir: string) => path.join(dir, 'balances.yaml');
-
-export function readBalances(dir = DATA_DIR): Balances {
-	const f = balancesFile(dir);
-	if (!fs.existsSync(f)) return {};
-	const r = Balances.safeParse(parse(fs.readFileSync(f, 'utf8')) ?? {});
-	if (!r.success) throw new ConfigError(`balances.yaml:\n${z.prettifyError(r.error)}`);
+function readStore<T>(file: string, schema: z.ZodType<T>, dir: string): T {
+	const f = path.join(dir, file);
+	const r = schema.safeParse((fs.existsSync(f) && parse(fs.readFileSync(f, 'utf8'))) || {});
+	if (!r.success) throw new ConfigError(`${file}:\n${z.prettifyError(r.error)}`);
 	return r.data;
 }
 
-export function saveBalance(card: string, points: number, as_of: string, dir = DATA_DIR) {
-	const all = { ...readBalances(dir), [card]: { points, as_of } };
-	const f = balancesFile(dir);
-	fs.writeFileSync(`${f}.tmp`, '# Last known points balance per card, set from the dashboard.\n' + stringify(all));
+function writeStore(file: string, comment: string, data: unknown, dir: string) {
+	const f = path.join(dir, file);
+	fs.writeFileSync(`${f}.tmp`, `# ${comment}\n${stringify(data)}`);
 	fs.renameSync(`${f}.tmp`, f);
+}
+
+export const readBalances = (dir = DATA_DIR) => readStore('balances.yaml', Balances, dir);
+
+export const saveBalance = (card: string, points: number, as_of: string, dir = DATA_DIR) =>
+	writeStore(
+		'balances.yaml',
+		'Last known points balance per card, set from the dashboard.',
+		{ ...readBalances(dir), [card]: { points, as_of } },
+		dir
+	);
+
+export const readDeliberate = (dir = DATA_DIR) => readStore('deliberate.yaml', Deliberate, dir);
+
+/** Marks a purchase as chosen on purpose; an empty reason takes the mark off. */
+export function saveDeliberate(id: string, reason: string, dir = DATA_DIR) {
+	const { [id]: _, ...rest } = readDeliberate(dir);
+	writeStore(
+		'deliberate.yaml',
+		'Purchases whose card was chosen on purpose (Actual transaction id: why), set from the Rewards page.',
+		reason ? { ...rest, [id]: reason } : rest,
+		dir
+	);
+}
+
+export const readReceived = (dir = DATA_DIR) => readStore('received.yaml', Received, dir);
+
+/** Sets one cycle's figures; an entry with neither figure is removed. */
+export function saveReceived(card: string, cycle: string, entry: Received[string][string], dir = DATA_DIR) {
+	const all = readReceived(dir);
+	const { [cycle]: _, ...rest } = all[card] ?? {};
+	const has = entry.earned !== undefined || entry.bonus !== undefined;
+	writeStore(
+		'received.yaml',
+		'Rewards the bank gave per statement cycle (keyed by its last day), set from the Rewards page.',
+		{ ...all, [card]: has ? { ...rest, [cycle]: entry } : rest },
+		dir
+	);
 }

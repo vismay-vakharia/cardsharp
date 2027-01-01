@@ -92,6 +92,10 @@ An easy route: paste a card's T&C text into Claude Code and ask it to write the 
 - Earning: `rate: 0.05` (5% cashback, or points per ₹), or `points: 4, per: 150` (per full ₹150 block, floored).
 - `bonus: true` on a rule: it stacks on top of the next matching rule instead of replacing it, and its `cap` covers only
   the bonus (e.g. "5X at partners, extra points capped at 5,000/month, base keeps earning").
+- `min_txn` on a rule: purchases (and refunds) under it earn nothing. `round_down: true` on a card: each transaction's
+  reward is cut to a whole ₹/point, as SBI Cashback does. `round_nearest: true` on a rule rounds to the nearest instead.
+- `off_statement: true` on a rule: the reward is real but credited somewhere other than the card statement (e.g. Tata Neu
+  adds its extra 1% on UPI in its own app), so the Rewards page's bank check leaves it out.
 - `cap`: `{amount, period, group}`. Amount is in reward units (₹ or points). Rules sharing a `group` share one cap.
   Periods: `statement`, `calendar_month`, `quarter`, `anniversary_year`.
 - `actual_match` (regex) on a card: only transactions in its Actual account whose payee, bank description or notes match
@@ -106,7 +110,9 @@ An easy route: paste a card's T&C text into Claude Code and ask it to write the 
 - `milestones` (including an annual-fee waiver as a ₹ value), `fees` (rent, forex markup; include GST in the percent).
 - `offers.yaml`: card/bank/network/tier eligibility, `min_txn`, `percent`/`flat` with `max`, `instant` or `cashback`,
   validity dates, `max_uses`, and `stacks: true` for ones that add on top of the best other offer.
-- `merchants.yaml`: merchant tag → category, payee regex (matched against Actual payees), and default channel;
+- `merchants.yaml`: merchant tag → category, payee regex (matched against Actual payees), default channel, and optionally
+  `cards: [ids]` if only those can pay there (a bank's own travel portal). Give in-store places `channel: offline`.
+  UPI channels are offered only to RuPay credit cards;
   plus `categories_from_actual` (your Actual category → spend category) as a fallback for unmatched payees. Map a
   category to `ignore` to drop its transactions (card fees, interest). Rules can always use the standard categories
   (`CATEGORIES` in `src/lib/schema.ts`); any other name a merchant or mapping uses also becomes valid.
@@ -123,7 +129,22 @@ payment, not a refund. A split transaction (your share
 is mapped (so your share's category wins over an unmapped Shared). Dates are Indian time (`TZ` in the Dockerfile). Cashback/reward credits on a statement
 (payee mentions cashback, reward, NeuCoins or redemption) are skipped, so they don't count as refunds. A transaction is classified by, in order:
 `#cm-<merchant>` / `#cm-via-<channel>` / `#cm-offer-<id>` / `#cm-used-<card>-<points>` tags in its notes (Log writes these), the payee regex,
-the Actual category mapping, else `other`.
+the Actual category mapping, else `other`. A bank description starting with `Upi-` (HDFC) sets the channel to `upi`, unless
+a `#cm-via-` tag says otherwise.
+
+## Rewards page
+
+Shows what each category earned on each card over your whole Actual history, which rule applied, and what full caps
+cost. It replays **today's** rules over old transactions, so spend from before a terms change is an estimate.
+
+"A better card was available" replays every purchase, in order, on the card that would have given the most at that moment
+after fees. Caps fill as purchases move, so the total was achievable. "Caps that filled up" shows when each cap ran out and
+what it cost; that figure is higher, since it pretends the cap didn't exist. If you picked a card on purpose (a bank offer, or
+the better card didn't work), open "Biggest single purchases" and mark it deliberate; it's saved to `deliberate.yaml`.
+
+"Check against the bank" compares each statement cycle with what you received. Cashback credited to the card is found in
+Actual; coins, points and Amazon Pay balance need one number per statement (coins earned, not your balance), saved to
+`received.yaml`. If a cycle is off, open the card's detail to find the transactions on the wrong rule.
 
 ## Known simplifications
 
@@ -132,8 +153,8 @@ the Actual category mapping, else `other`.
   the `channels: [offline]` rule first and leave the online rule without `channels`, so unknown rows count as online;
   then give in-store merchants `channel: offline` (Transactions page fix).
 - A milestone's value counts only for the purchase that crosses it.
-- No split payments across two cards or EMI modelling. Credited rewards are only compared on the Transactions page
-  (credits found in the next cycle), so a card's `statement_day` must be right for that check to line up.
+- No split payments across two cards or EMI modelling. Credited rewards are compared with credits found in the next
+  cycle, so a card's `statement_day` must be right for that check to line up.
 - Credit limit used is the Actual account balance, so it's as current as your last import plus logged purchases.
   Dual cards on one account (Sapphiro) replay the same transactions, so each shows the pair's combined spend.
 

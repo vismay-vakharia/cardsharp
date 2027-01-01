@@ -6,6 +6,7 @@ import type {
   Merchants,
   Offer,
   Period,
+  Received,
   Redemption,
 } from "./schema";
 
@@ -206,7 +207,12 @@ export function classify(
   const info = merchant ? m.merchants[merchant] : undefined;
   return {
     merchant,
-    channel: channel ?? info?.channel ?? null,
+    // HDFC prefixes UPI payments with "Upi-": a fact about the payment, so it beats the merchant's default channel.
+    channel:
+      channel ??
+      (/^upi-/i.test(raw.importedPayee || raw.payee)
+        ? "upi"
+        : (info?.channel ?? null)),
     offers,
     pointsUsed,
     category:
@@ -224,15 +230,31 @@ const capsOf = (r: EarnRule) =>
 const capId = (ri: number, ci: number, group?: string) =>
   group ?? `${ri}.${ci}`;
 
-function rawUnits(r: EarnRule, amount: number) {
+// The minimum applies to refunds too: what earned nothing has nothing to take back.
+const belowMin = (r: EarnRule, amount: number) =>
+  Math.abs(amount) < (r.min_txn ?? 0);
+
+function rawUnits(card: Card, r: EarnRule, amount: number) {
   const abs = Math.abs(amount);
-  if (amount > 0 && abs < (r.min_txn ?? 0)) return 0;
+  if (belowMin(r, amount)) return 0;
   const units =
     r.rate !== undefined ? abs * r.rate : Math.floor(abs / r.per!) * r.points!;
-  return Math.sign(amount) * units;
+  const rounded = r.round_nearest
+    ? Math.floor(units + 0.5 + 1e-9)
+    : card.round_down
+      ? Math.floor(units + 1e-9)
+      : units;
+  return Math.sign(amount) * rounded;
 }
 
-type Part = { rule: EarnRule; units: number; capLeft: number | null };
+/** `lost`: units the rule would have given if its cap weren't full. */
+type Part = {
+  rule: EarnRule;
+  units: number;
+  lost: number;
+  full: { key: string; cap: number; range: Range } | null; // the cap that cost `lost`
+  capLeft: number | null;
+};
 
 /**
  * Reward for one transaction given caps used so far; `commit` records the usage.
@@ -256,15 +278,17 @@ function applyRule(
   used: Used,
   commit: boolean,
 ): Part {
-  const raw = rawUnits(rule, p.amount);
-  const keys = capsOf(rule).map((c, ci) => ({
-    c,
-    key: `${capId(ri, ci, c.group)}|${periodRange(card, c.period, p.date).start}`,
-  }));
+  const raw = rawUnits(card, rule, p.amount);
+  const keys = capsOf(rule).map((c, ci) => {
+    const range = periodRange(card, c.period, p.date);
+    return { c, range, key: `${capId(ri, ci, c.group)}|${range.start}` };
+  });
   let units = raw;
   let capLeft = Infinity;
-  for (const { c, key } of keys) {
+  let full: Part["full"] = null;
+  for (const { c, key, range } of keys) {
     const u = used.get(key) ?? 0;
+    if (c.amount - u < units) full = { key, cap: c.amount, range };
     capLeft = Math.min(capLeft, Math.max(0, c.amount - u));
     units =
       raw >= 0
@@ -273,11 +297,18 @@ function applyRule(
   }
   if (commit)
     for (const { key } of keys) used.set(key, (used.get(key) ?? 0) + units);
-  return { units, rule, capLeft: keys.length ? capLeft : null };
+  return {
+    units,
+    lost: Math.max(0, raw - units),
+    full,
+    rule,
+    capLeft: keys.length ? capLeft : null,
+  };
 }
 
-const byDate = (a: { date: string }, b: { date: string }) =>
-  a.date.localeCompare(b.date);
+// Refunds go after the same day's purchases, or there'd be no cap usage yet to take back.
+const byDate = (a: Txn, b: Txn) =>
+  a.date.localeCompare(b.date) || Number(a.amount < 0) - Number(b.amount < 0);
 const spendIn = (txns: Txn[], r: Range, exclude?: string[]) =>
   txns
     .filter(
@@ -286,12 +317,23 @@ const spendIn = (txns: Txn[], r: Range, exclude?: string[]) =>
     )
     .reduce((s, t) => s + t.amount, 0);
 
+/** A cap that filled up: since when, and what the spend past it would have earned (reward units). */
+export type CapHit = Range & {
+  rules: string[];
+  cap: number;
+  since: string;
+  spend: number;
+  lost: number;
+};
 export type CardState = {
   used: Used;
   txns: Txn[];
   earned: number[];
+  lost: number[];
+  offStatement: number[];
   rules: string[][];
-}; // [i] = units / rules of txns[i]
+  capsHit: CapHit[];
+}; // [i] = units / units lost to a full cap / part of `earned` credited off the statement / rules of txns[i]
 export type Limit = {
   limit: number | null;
   used: number | null;
@@ -324,14 +366,50 @@ export function buildCtx(
     const used: Used = new Map();
     const parts = txns.map((t) => earn(card, t, used, true));
     const earned = parts.map((ps) => ps.reduce((s, x) => s + x.units, 0));
-    const rules = parts.map((ps) => ps.map((x) => x.rule.name));
+    const lost = parts.map((ps) => ps.reduce((s, x) => s + x.lost, 0));
+    const hits = new Map<string, CapHit>();
+    for (const [i, ps] of parts.entries())
+      for (const { rule, lost, full } of ps) {
+        if (!lost || !full) continue;
+        const { date: since, amount } = txns[i];
+        const h = hits.get(full.key) ?? {
+          ...full.range,
+          rules: [],
+          cap: full.cap,
+          since,
+          spend: 0,
+          lost: 0,
+        };
+        if (!h.rules.includes(rule.name)) h.rules.push(rule.name);
+        h.spend += amount;
+        h.lost += lost;
+        hits.set(full.key, h);
+      }
+    const offStatement = parts.map((ps) =>
+      ps.reduce((s, x) => s + (x.rule.off_statement ? x.units : 0), 0),
+    );
+    const rules = parts.map((ps, i) =>
+      ps.map(({ rule }) =>
+        belowMin(rule, txns[i].amount)
+          ? `${rule.name} (below ${inr(rule.min_txn!)} minimum)`
+          : rule.name,
+      ),
+    );
     for (const t of txns) {
       if (t.amount <= 0 || (t.id && seen.has(t.id))) continue;
       if (t.id) seen.add(t.id);
       for (const o of t.offers)
         ctx.offerUses.set(o, (ctx.offerUses.get(o) ?? 0) + 1);
     }
-    ctx.cards.set(card.id, { used, txns, earned, rules });
+    ctx.cards.set(card.id, {
+      used,
+      txns,
+      earned,
+      lost,
+      offStatement,
+      rules,
+      capsHit: [...hits.values()],
+    });
   }
   return ctx;
 }
@@ -430,6 +508,24 @@ export const shortDate = (d: string) =>
 export const daysBetween = (a: string, b: string) =>
   Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
 
+const feesOn = (card: Card, p: Purchase) =>
+  card.fees
+    .filter((f) => matches(f, p) && p.amount >= (f.over ?? 0))
+    .map((f) => ({
+      name: f.name,
+      fee: Math.min(f.max ?? Infinity, (p.amount * f.percent) / 100),
+    }));
+
+/** Whether a card can pay at all: credit cards work on UPI only if RuPay, and some merchants take only their own cards. */
+const canPay = (
+  card: Card,
+  p: Pick<Purchase, "merchant" | "channel">,
+  m: Merchants,
+) =>
+  (!p.channel?.startsWith("upi") ||
+    (card.kind === "credit" && card.network === "rupay")) &&
+  has(p.merchant ? m.merchants[p.merchant]?.cards : undefined, card.id);
+
 export type Option = {
   card: Card;
   merchant: string | null;
@@ -453,7 +549,10 @@ export function evaluate(
     used: new Map(),
     txns: [],
     earned: [],
+    lost: [],
+    offStatement: [],
     rules: [],
+    capsHit: [],
   };
   const chosen = pickOffers(card, p, offers, ctx.offerUses);
   const instant = chosen
@@ -516,12 +615,10 @@ export function evaluate(
   }
 
   let fees = 0;
-  for (const f of card.fees)
-    if (matches(f, p) && billed >= (f.over ?? 0)) {
-      const fee = Math.min(f.max ?? Infinity, (billed * f.percent) / 100);
-      fees += fee;
-      lines.push(`Fee${f.name ? ` (${f.name})` : ""}: +${inr(fee)}`);
-    }
+  for (const { name, fee } of feesOn(card, { ...p, amount: billed })) {
+    fees += fee;
+    lines.push(`Fee${name ? ` (${name})` : ""}: +${inr(fee)}`);
+  }
 
   return {
     card,
@@ -554,7 +651,9 @@ export function rank(
         category: base.category || info?.category || "other",
         channel: base.channel || info?.channel || null,
       };
-      return cfg.cards.map((c) => evaluate(c, p, ctx, cfg.offers));
+      return cfg.cards
+        .filter((c) => canPay(c, p, cfg.merchants))
+        .map((c) => evaluate(c, p, ctx, cfg.offers));
     })
     .sort(
       (a, b) =>
@@ -572,7 +671,10 @@ export function cardStatus(card: Card, ctx: Ctx, date: string) {
     used: new Map(),
     txns: [],
     earned: [],
+    lost: [],
+    offStatement: [],
     rules: [],
+    capsHit: [],
   };
   const cycle = periodRange(card, "statement", date);
   const unit = card.reward.type === "points" ? "pts" : "₹";
@@ -621,6 +723,212 @@ export function cardStatus(card: Card, ctx: Ctx, date: string) {
         t.category === "other",
     ),
   };
+}
+
+// ---------- rewards report ----------
+
+const perUnit = (c: Card) =>
+  c.reward.type === "points" ? c.reward.value_per_point : 1;
+
+export type RewardRow = {
+  date: string;
+  card: string;
+  category: string;
+  payee: string;
+  rule: string;
+  amount: number;
+  value: number; // ₹
+  lost: number; // ₹ a full cap cost
+};
+
+/** One row per purchase with its reward in ₹. A transaction on an account two cards share counts once. */
+export function rewardRows(cards: Card[], ctx: Ctx, r: Range): RewardRow[] {
+  const seen = new Set<string>();
+  return cards.flatMap((c) => {
+    const st = ctx.cards.get(c.id);
+    return (st?.txns ?? []).flatMap((t, i) => {
+      if (t.date < r.start || t.date > r.end || (t.id && seen.has(t.id)))
+        return [];
+      if (t.id) seen.add(t.id);
+      return {
+        date: t.date,
+        card: c.id,
+        category: t.category,
+        payee: t.payee || "(no payee)",
+        rule: st!.rules[i].join(" + ") || "no rule",
+        amount: t.amount,
+        value: st!.earned[i] * perUnit(c),
+        lost: st!.lost[i] * perUnit(c),
+      };
+    });
+  });
+}
+
+export type Sum = { spend: number; value: number; lost: number; n: number };
+
+/** Totals of `rows` per key, largest reward first (then largest spend). */
+export function sumBy(rows: RewardRow[], key: (r: RewardRow) => string) {
+  const out = new Map<string, Sum>();
+  for (const r of rows) {
+    const s = out.get(key(r)) ?? { spend: 0, value: 0, lost: 0, n: 0 };
+    s.spend += r.amount;
+    s.value += r.value;
+    s.lost += r.lost;
+    s.n++;
+    out.set(key(r), s);
+  }
+  return [...out]
+    .map(([k, s]) => ({ key: k, ...s }))
+    .sort((a, b) => b.value - a.value || b.spend - a.spend);
+}
+
+export type Better = {
+  id?: string;
+  date: string;
+  payee: string;
+  category: string;
+  amount: number; // after refunds
+  card: string;
+  best: string;
+  value: number; // ₹ reward − fees it really gave
+  bestValue: number;
+};
+
+/** Each refund with the purchase it undoes: the latest earlier one on the card, same shop, at least as large. */
+function refundsOf(txns: Txn[]) {
+  const out = new Map<number, number[]>();
+  const left = txns.map((t) => t.amount);
+  for (const [i, r] of txns.entries()) {
+    if (r.amount >= 0) continue;
+    for (let j = i - 1; j >= 0; j--) {
+      const p = txns[j];
+      const same = p.merchant ? p.merchant === r.merchant : p.payee === r.payee;
+      if (p.amount <= 0 || !same || left[j] + r.amount < -0.005) continue;
+      left[j] += r.amount;
+      out.set(j, [...(out.get(j) ?? []), i]);
+      break;
+    }
+  }
+  return out;
+}
+
+/**
+ * The "wrong card" report: replays every purchase in date order, each on the card that would have given the most at
+ * that moment. Caps fill with the purchases as moved, so one cap is never promised twice and the total is achievable.
+ * A purchase stays on its card unless moving it gains ₹1. `opened` (card → first day) keeps out cards you didn't have
+ * yet; `deliberate` (transaction ids) stay where they were. Milestones, offers and credit limits are ignored.
+ */
+export function betterCards(
+  cfg: Config,
+  ctx: Ctx,
+  opened: Record<string, string>,
+  deliberate: Record<string, string> = {},
+): Better[] {
+  // Cards on one account share caps and rules here: only the first takes part.
+  const cards = cfg.cards.filter(
+    (c, i) =>
+      opened[c.id] &&
+      (c.actual_match ||
+        !c.actual_account ||
+        !cfg.cards
+          .slice(0, i)
+          .some((o) => !o.actual_match && o.actual_account === c.actual_account)),
+  );
+  const used = new Map(cards.map((c) => [c.id, new Map() as Used]));
+  const worth = (c: Card, p: Purchase, commit = false) =>
+    earn(c, p, used.get(c.id)!, commit).reduce((s, x) => s + x.units, 0) *
+      perUnit(c) -
+    feesOn(c, p).reduce((s, f) => s + f.fee, 0);
+
+  const purchases = cards.flatMap((card) => {
+    const { txns, earned } = ctx.cards.get(card.id)!;
+    const refunds = refundsOf(txns);
+    return txns.flatMap((t, i) => {
+      if (t.amount <= 0 || t.category === "card-bill") return [];
+      const all = [i, ...(refunds.get(i) ?? [])];
+      const p = { ...t, amount: all.reduce((s, j) => s + txns[j].amount, 0) };
+      if (p.amount < 0.005) return []; // fully refunded
+      const units = all.reduce((s, j) => s + earned[j], 0);
+      const fees = feesOn(card, p).reduce((s, f) => s + f.fee, 0);
+      return { card, p, value: units * perUnit(card) - fees };
+    });
+  });
+
+  return purchases.sort((a, b) => byDate(a.p, b.p)).map(({ card, p, value }) => {
+    let best = card;
+    let top = worth(card, p) + 1;
+    for (const c of p.id && deliberate[p.id] ? [] : cards) {
+      if (c === card || opened[c.id] > p.date || !canPay(c, p, cfg.merchants))
+        continue;
+      const v = worth(c, p);
+      if (v >= top) [best, top] = [c, v];
+    }
+    return {
+      id: p.id,
+      date: p.date,
+      payee: p.payee || "(no payee)",
+      category: p.category,
+      amount: p.amount,
+      card: card.id,
+      best: best.id,
+      value,
+      bestValue: worth(best, p, true),
+    };
+  });
+}
+
+/**
+ * Expected reward per statement cycle next to what the bank gave, in reward units, newest first. The bank's figure is
+ * the one typed in (`received`), else for cashback cards the credits in the following cycle. Welcome/intro credits are
+ * one-offs: reported as `bonus`, not compared. So is `elsewhere`: what `off_statement` rules should have earned.
+ */
+export function cycleCheck(
+  card: Card,
+  ctx: Ctx,
+  date: string,
+  credits: { date: string; amount: number; payee: string }[] = [],
+  received: Received[string] = {},
+) {
+  const st = ctx.cards.get(card.id);
+  if (!st?.txns.length) return [];
+  const first = st.txns[0].date;
+  // The oldest row on any card: a card whose own rows start later is new, not cut off.
+  const historyStart = [...ctx.cards.values()]
+    .flatMap((x) => x.txns.slice(0, 1).map((t) => t.date))
+    .reduce((a, b) => (a < b ? a : b));
+  const out = [];
+  for (
+    let c = periodRange(card, "statement", date);
+    c.end >= first;
+    c = periodRange(card, "statement", addDays(c.start, -1))
+  ) {
+    const inCycle = (units: number[]) =>
+      st.txns.reduce(
+        (s, t, i) => (t.date >= c.start && t.date <= c.end ? s + units[i] : s),
+        0,
+      );
+    const elsewhere = inCycle(st.offStatement);
+    const next = periodRange(card, "statement", addDays(c.end, 1));
+    const after =
+      card.reward.type === "cashback"
+        ? credits.filter((t) => t.date >= next.start && t.date <= next.end)
+        : [];
+    const oneOff = (t: { payee: string }) =>
+      /intro|welcome|joining/i.test(t.payee);
+    const sum = (ts: { amount: number }[]) => ts.reduce((s, t) => s - t.amount, 0);
+    const regular = after.filter((t) => !oneOff(t));
+    const typed = received[c.end];
+    out.push({
+      ...c,
+      expected: inCycle(st.earned) - elsewhere,
+      elsewhere,
+      bank: typed?.earned ?? (regular.length ? sum(regular) : null),
+      bonus: typed?.bonus ?? sum(after.filter(oneOff)),
+      open: c.end >= date,
+      partial: c.start < historyStart, // some of its purchases may predate the budget
+    });
+  }
+  return out;
 }
 
 // ---------- points balances ----------

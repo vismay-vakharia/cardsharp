@@ -7,6 +7,7 @@
 		['/', 'Cards'],
 		['/best', 'Best card'],
 		['/log', 'Log'],
+		['/rewards', 'Rewards'],
 		['/redeem', 'Redeem'],
 		['/txns', 'Transactions'],
 		['/rules', 'Rules']
