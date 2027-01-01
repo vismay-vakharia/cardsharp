@@ -60,7 +60,11 @@
 		{#if data.credited === null}
 			<p class="muted">Bank check: the statement for this cycle isn't out yet. Pick "last cycle" to compare.</p>
 		{:else if data.card.points}
-			<p class="muted">Bank check: compare with the points on this cycle's statement.</p>
+			<p class="muted">
+				Bank check: this cycle's statement should show {reward(data.units - data.offStatement)}{data.offStatement
+					? `; the other ${reward(data.offStatement)} is credited elsewhere`
+					: ''}.
+			</p>
 		{:else if data.credited.length}
 			<p>
 				Bank credited <b>{inr(data.credited.reduce((s, t) => -t.amount + s, 0))}</b> in the next cycle

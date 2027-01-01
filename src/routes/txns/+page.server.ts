@@ -18,9 +18,9 @@ export const load: PageServerLoad = async ({ url }) => {
 	const next = periodRange(card, 'statement', addDays(cycle.end, 1));
 	const within = (r: { start: string; end: string }) => (t: { date: string }) => t.date >= r.start && t.date <= r.end;
 
-	const st = ctx.cards.get(card.id) ?? { txns: [], earned: [], rules: [] };
+	const st = ctx.cards.get(card.id) ?? { txns: [], earned: [], offStatement: [], rules: [] };
 	const all = st.txns
-		.map((t, i) => ({ ...t, units: st.earned[i], rules: st.rules[i] }))
+		.map((t, i) => ({ ...t, units: st.earned[i], off: st.offStatement[i], rules: st.rules[i] }))
 		.filter(within(cycle))
 		.reverse();
 	const unclassified = (t: { merchant: string | null; category: string }) => !t.merchant && t.category === 'other';
@@ -59,6 +59,7 @@ export const load: PageServerLoad = async ({ url }) => {
 		date,
 		spend: all.reduce((s, t) => s + t.amount, 0),
 		units: all.reduce((s, t) => s + t.units, 0),
+		offStatement: all.reduce((s, t) => s + t.off, 0),
 		unclassifiedCount: all.filter(unclassified).length,
 		rows: (only ? all.filter(unclassified) : all).map((t) => ({ ...t, unclassified: unclassified(t) })),
 		// Cashback is usually credited in the next statement cycle.

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import {
 	belongsTo,
+	betterCards,
 	buildCtx,
 	cardStatus,
 	classify,
+	cycleCheck,
 	evaluate,
 	isRewardCredit,
 	splitCategory,
@@ -14,6 +16,8 @@ import {
 	pointsEstimate,
 	rank,
 	rewardPools,
+	rewardRows,
+	sumBy,
 	tags,
 	type Txn
 } from './engine';
@@ -258,6 +262,98 @@ describe('limits and balances', () => {
 		expect(isRewardCredit({ amount: -250, payee: 'CASHBACK CREDIT' })).toBe(true);
 		expect(isRewardCredit({ amount: -250, payee: 'Amazon refund' })).toBe(false);
 		expect(isRewardCredit({ amount: 250, payee: 'Cashback store' })).toBe(false); // a purchase
+	});
+});
+
+describe('rewards report', () => {
+	// Modelled on SBI Cashback, which matched real statements to the rupee with these rules.
+	const c = card(`id: s\nname: S\n${base}round_down: true\nearn:
+  - {name: 5%, rate: 0.05, min_txn: 100, cap: {amount: 50, period: statement}}`);
+	const txns = [
+		txn('2026-11-20', 559, 'x', 'dining'), // 27.95 → 27
+		txn('2026-11-21', 99, 'x', 'dining'), // below the minimum
+		txn('2026-11-21', -99, 'x', 'dining'), // its refund takes nothing back
+		txn('2026-12-01', 1000, 'y', 'shopping'), // 50, but only 23 left under the cap
+		txn('2026-12-20', 200, 'y', 'shopping') // open cycle
+	].map((t, i) => ({ ...t, id: String(i) }));
+	const ctx = buildCtx([c, { ...c, id: 's2' }], { s: txns, s2: txns });
+
+	it('rounds down per transaction, applies the minimum both ways, and reports what the cap cost', () => {
+		const rows = rewardRows([c, { ...c, id: 's2' }], ctx, { start: '2026-11-16', end: '2026-12-15' });
+		expect(rows.every((r) => r.card === 's')).toBe(true); // a shared account counts once
+		expect(sumBy(rows, (r) => r.category)).toEqual([
+			{ key: 'dining', spend: 559, value: 27, lost: 0, n: 3 },
+			{ key: 'shopping', spend: 1000, value: 23, lost: 27, n: 1 }
+		]);
+		expect(rows[1].rule).toBe('5% (below ₹100 minimum)');
+	});
+
+	it('compares each cycle with the next cycle\'s credits, one-offs apart; typed figures win', () => {
+		const credits = [
+			{ date: '2026-12-16', amount: -50, payee: 'Cashback Credit' },
+			{ date: '2026-12-17', amount: -1000, payee: 'Cashback Posted as per Intro Offer' }
+		];
+		const [open, last, ...older] = cycleCheck(c, ctx, '2026-12-20', credits);
+		expect(open).toMatchObject({ open: true, expected: 10, bank: null });
+		expect(last).toMatchObject({ end: '2026-12-15', expected: 50, bank: 50, bonus: 1000, partial: true });
+		expect(older).toEqual([]);
+		expect(cycleCheck(c, ctx, '2026-12-20', credits, { '2026-12-15': { earned: 48 } })[1].bank).toBe(48);
+	});
+
+	it('keeps off-statement rewards out of the statement check, and replays refunds after same-day purchases', () => {
+		const t = card(`id: t\nname: T\n${base}earn:
+  - {name: app 1%, rate: 0.01, bonus: true, off_statement: true}
+  - {name: base, rate: 0.05, cap: {amount: 500, period: statement}}`);
+		const day = '2026-12-10';
+		const ctx = buildCtx([t], { t: [txn(day, -1000, 'x', 'dining'), txn(day, 1000, 'x', 'dining'), txn(day, 200, 'x', 'dining')] });
+		const [c] = cycleCheck(t, ctx, '2026-12-15');
+		expect(c.expected).toBeCloseTo(10);
+		expect(c.elsewhere).toBeCloseTo(2);
+	});
+
+	it('rounds to the nearest unit per transaction (real Tata Neu app coins, Nov-Dec 2026)', () => {
+		const t = card(`id: t\nname: T\n${base}earn: [{name: app 1%, rate: 0.01, round_nearest: true}]`);
+		const coins = { 170: 2, 450: 5, 110: 1, 100: 1, 60: 1, 44: 0, 40: 0, 25: 0, 12: 0 };
+		for (const [amount, n] of Object.entries(coins))
+			expect(evaluate(t, txn('2026-12-16', Number(amount), null, 'dining'), buildCtx([t], {}), []).units).toBe(n);
+	});
+
+	describe('better card', () => {
+		const own = card(`id: own\nname: Own\n${base}earn: [{name: 1%, rate: 0.01}]\nfees: [{channels: [forex], percent: 4}]`);
+		const ten = card(`id: ten\nname: Ten\n${base}earn: [{name: 10%, rate: 0.10, cap: {amount: 100, period: statement}}]`);
+		const run = (txns: Txn[], opened: Record<string, string> = { own: '2026-01-01', ten: '2026-01-01' }) =>
+			betterCards(cfg([own, ten]), buildCtx([own, ten], { own: txns, ten: [] }), opened);
+		const gains = (bs: ReturnType<typeof run>) => bs.map((b) => [b.best, Math.round(b.bestValue - b.value)]);
+
+		it('moves purchases while the better cap lasts, never promising it twice', () => {
+			const day = '2026-12-01';
+			expect(gains(run([txn(day, 900, 'x', 'dining'), txn(day, 900, 'y', 'dining'), txn(day, 900, 'z', 'dining')]))).toEqual([
+				['ten', 81],
+				['ten', 1], // only ₹10 left on the cap, against ₹9 at 1%
+				['own', 0] // cap full
+			]);
+		});
+		it('ignores cards not opened yet, UPI on non-RuPay cards, and refunded purchases; counts fees', () => {
+			const t = txn('2026-12-01', 900, 'x', 'dining');
+			expect(gains(run([t], { own: '2026-01-01', ten: '2026-12-02' }))).toEqual([['own', 0]]);
+			expect(gains(run([{ ...t, channel: 'upi' }]))).toEqual([['own', 0]]);
+			expect(run([t, { ...t, date: '2026-12-05', amount: -900 }])).toEqual([]);
+			expect(gains(run([{ ...t, channel: 'forex' }]))).toEqual([['ten', 117]]); // 90 − (9 − 36)
+			const kept = betterCards(cfg([own, ten]), buildCtx([own, ten], { own: [{ ...t, id: 'k' }] }), { own: t.date, ten: t.date }, { k: 'offer' });
+			expect(gains(kept)).toEqual([['own', 0]]); // chosen on purpose
+		});
+		it('records which cap filled, since when, and what it cost', () => {
+			const ctx = buildCtx([ten], { ten: [txn('2026-12-01', 900, 'x', 'dining'), txn('2026-12-03', 500, 'x', 'dining')] });
+			expect(ctx.cards.get('ten')!.capsHit).toEqual([
+				{ start: '2026-11-16', end: '2026-12-15', rules: ['10%'], cap: 100, since: '2026-12-03', spend: 500, lost: 40 }
+			]);
+		});
+	});
+
+	it('reads the UPI channel from the bank text, unless tagged', () => {
+		const at = (notes?: string) => classify({ payee: 'Amazon', importedPayee: 'Upi-Amazon', notes }, merchants).channel;
+		expect(at()).toBe('upi');
+		expect(at('#cm-via-upi-tata-neu')).toBe('upi-tata-neu');
 	});
 });
 

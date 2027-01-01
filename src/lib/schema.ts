@@ -29,6 +29,8 @@ const EarnRule = z
     min_txn: z.number().min(0).optional(),
     cap: z.union([Cap, z.array(Cap)]).optional(),
     bonus: z.boolean().default(false), // stacks on top of the next matching rule; its cap covers only the bonus
+    round_nearest: z.boolean().default(false), // whole units per transaction, halves up
+    off_statement: z.boolean().default(false), // credited elsewhere (e.g. in a partner app): left out of the statement check
   })
   .refine(
     (r) =>
@@ -92,6 +94,7 @@ export const Card = z
       }),
     ]),
     earn: z.array(EarnRule).min(1), // first match wins
+    round_down: z.boolean().default(false), // the bank credits whole units per transaction, dropping the fraction
     milestones: z.array(Milestone).default([]),
     fees: z.array(Fee).default([]),
   })
@@ -133,6 +136,21 @@ export const Balances = z.record(
   z.string(),
   z.object({ points: z.number().min(0), as_of: date }),
 );
+
+/** What the bank gave per statement cycle (card → cycle end date), typed in on the Rewards page. Reward units. */
+export const Received = z.record(
+  z.string(),
+  z.record(
+    date,
+    z.object({
+      earned: z.number().min(0).optional(),
+      bonus: z.number().min(0).optional(), // one-offs: welcome or first-purchase rewards
+    }),
+  ),
+);
+
+/** Purchases whose card was chosen on purpose (Actual transaction id → why): the better-card report leaves them alone. */
+export const Deliberate = z.record(z.string(), z.string());
 
 /** Spend categories rules can always use; merchants.yaml can add more (a merchant's category or a mapping target). */
 export const CATEGORIES = [
@@ -177,6 +195,7 @@ export const Merchants = z.object({
       category: z.string(),
       payee: z.string().optional(), // case-insensitive regex on payee / imported payee
       channel: z.string().optional(), // default channel when a transaction doesn't say
+      cards: list, // only these cards can pay here (e.g. a bank's own travel portal)
     }),
   ),
   categories_from_actual: z.record(z.string(), z.string()).default({}),
@@ -189,4 +208,5 @@ export type EarnRule = Card["earn"][number];
 export type Offer = z.infer<typeof Offer>;
 export type Merchants = z.infer<typeof Merchants>;
 export type Balances = z.infer<typeof Balances>;
+export type Received = z.infer<typeof Received>;
 export type Config = { cards: Card[]; offers: Offer[]; merchants: Merchants };
