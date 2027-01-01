@@ -15,7 +15,7 @@ cap you've already used (from your self-hosted [Actual Budget](https://actualbud
 - **Best card**: one row = best card for a spend; several rows = compare shops (e.g. TV at Amazon ₹54,990 vs Croma ₹55,990).
   Leave the shop blank and pick a category for generic spend ("grocery, ₹2,000").
 - **Log**: writes a card purchase into Actual immediately so caps stay current between your weekly imports. When the bank
-  statement row is imported later, Actual merges it into this entry and keeps its notes (verified against Actual 26.12).
+  statement row is imported later, Actual merges it into this entry and keeps its notes (verified against Actual 27.1).
   Paid part with points or coins (e.g. ₹650 at BigBasket = 150 NeuCoins + ₹500 on the card)? Log the ₹500 the card
   paid and put 150 in "Points/coins used": rewards are earned on ₹500 and the coin balance drops by 150.
 - **Redeem**: enter a points balance and get the best way to spend it: every redemption option ranked by ₹/point after

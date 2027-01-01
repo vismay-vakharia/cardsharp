@@ -41,7 +41,7 @@ SvelteKit 3 + Svelte 5 (runes), adapter-node. There is no database: the state is
   - The `/api/*` endpoints use JSON on purpose. Form posts would need `ORIGIN` set for CSRF checks behind plain-http LAN/Tailscale hostnames.
 - `src/hooks.server.ts`: optional basic auth via `APP_PASSWORD`.
 
-Quick log writes notes tags (`#cm-card-<id>`, `#cm-<merchant>`, `#cm-via-<channel>`, `#cm-offer-<id>`, `#cm-used-<card>-<points>`) that `classify()` reads back. When a bank statement is imported later, Actual's reconciliation merges the bank row into the logged entry and keeps those notes (verified against Actual 26.12).
+Quick log writes notes tags (`#cm-card-<id>`, `#cm-<merchant>`, `#cm-via-<channel>`, `#cm-offer-<id>`, `#cm-used-<card>-<points>`) that `classify()` reads back. When a bank statement is imported later, Actual's reconciliation merges the bank row into the logged entry and keeps those notes (verified against Actual 27.1).
 
 ## Conventions
 
