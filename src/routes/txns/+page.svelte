@@ -120,8 +120,8 @@
 	{#if !data.rows.length}<p class="muted">No transactions.</p>{/if}
 	<ul class="txns">
 		{#each data.rows as t, i (t.id ?? i)}
-			{@const key = t.id ?? String(i)}
-			<li class:unclassified={t.unclassified}>
+			{const key = $derived(t.id ?? String(i))}
+			<li class={{ unclassified: t.unclassified }}>
 				<div class="row">
 					<span>{shortDate(t.date)} · <b>{t.payee || '(no payee)'}</b></span>
 					<span style="text-align:right">{money(t.amount)}</span>

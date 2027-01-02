@@ -151,7 +151,7 @@
 						<tr>
 							<th><a href={href('', k.key)}>{k.key}</a><br /><small>{rs(k.value)} · {pct(k)}</small></th>
 							{#each data.cards as c (c.key)}
-								{@const s = data.cells[`${c.key}|${k.key}`]}
+								{const s = $derived(data.cells[`${c.key}|${k.key}`])}
 								<td>
 									{#if s}
 										<a class="b{bin(s)}" href={href(c.key, k.key)} title={tip(s)}>
@@ -296,13 +296,13 @@
 	</p>
 	{#if saveError}<p class="warn">{saveError}</p>{/if}
 	{#each data.checks as c (c.id)}
-		{@const done = compared(c)}
+		{const done = $derived(compared(c))}
 		<details class="panel">
 			<summary>
 				<b>{c.name}</b>
 				{#if done.length}
-					{@const exp = sum(done.map((x) => x.expected))}
-					{@const got = sum(done.map((x) => x.bank ?? 0))}
+					{const exp = $derived(sum(done.map((x) => x.expected)))}
+					{const got = $derived(sum(done.map((x) => x.bank ?? 0)))}
 					<small>
 						{close(exp, got) ? '✓' : '⚠'}
 						{units(c, got)} received, {units(c, exp)} expected over {done.length} cycle{done.length > 1 ? 's' : ''}
