@@ -49,8 +49,8 @@ docker compose up -d --build # → http://<server>:3000
 
 ### Prebuilt image behind a reverse proxy
 
-Every push to `main` runs the tests and publishes `ghcr.io/vismay-vakharia/cardsharp:latest` (`.github/workflows/docker.yml`;
-`v*` git tags also publish `:<version>`). The image holds no rules or secrets: those come from the mounted folder and
+Pushing a `v*` git tag runs the tests and publishes `ghcr.io/vismay-vakharia/cardsharp:<version>` and `:latest`
+(`.github/workflows/docker.yml`); pushes to `main` build nothing. The image holds no rules or secrets: those come from the mounted folder and
 env. Example next to Actual and Traefik on a shared `proxy` network:
 
 ```yaml
@@ -166,6 +166,7 @@ cp -r data.example data && cp .env.example .env   # leave Actual vars empty to r
 npm run dev      # http://localhost:5173
 npm test         # engine scenario tests
 npm run check    # svelte-check / types
+git config core.hooksPath .githooks   # once per clone: run both before every push
 ```
 
 ## License

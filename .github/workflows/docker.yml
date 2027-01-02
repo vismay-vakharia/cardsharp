@@ -1,10 +1,10 @@
 # Tests, then builds the image and pushes it to GitHub's registry: ghcr.io/<owner>/<repo>.
-# Tags: latest (main), sha-<commit>, and <version> for v* git tags.
+# Runs only for v* git tags (or by hand); the pre-push hook in .githooks tests ordinary pushes.
+# Image tags: <version>, latest (added by metadata-action for version tags) and sha-<commit>.
 # Actions are pinned to commit SHAs (a tag can be moved to other code); Renovate bumps the SHA and the version comment.
 name: docker
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version-file: .nvmrc, cache: npm }
+        with: { node-version-file: .nvmrc }
       - run: npm ci && npm test && npm run check
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -31,7 +31,6 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
             type=sha
             type=semver,pattern={{version}}
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -39,5 +38,3 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max

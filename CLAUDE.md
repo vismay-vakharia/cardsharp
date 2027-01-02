@@ -11,7 +11,8 @@ Node ≥ 22.17 is required (SvelteKit 3); run `source ~/.nvm/nvm.sh && nvm use` 
 - `npm run check`: svelte-check (types)
 - `npm run build && DATA_DIR=data.example node build`: production server on :3000
 - `docker compose up -d --build`: local deploy (reads `.env`, mounts `./data:/data` writable for the Rules page)
-- Pushing to `main` runs `.github/workflows/docker.yml`: tests + check, then publishes `ghcr.io/<repo>:latest` (README has a Traefik compose example)
+- Pushing a `v*` tag runs `.github/workflows/docker.yml`: tests + check, then publishes `ghcr.io/<repo>:<version>` and `:latest` (README has a Traefik compose example). Pushing `main` builds nothing.
+- `.githooks/pre-push` runs tests + check before each push (enable per clone: `git config core.hooksPath .githooks`)
 
 ## Architecture
 

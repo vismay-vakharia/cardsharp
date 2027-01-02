@@ -1,0 +1,6 @@
+#!/bin/sh
+# Tests and type check before every push. Turn on once per clone: git config core.hooksPath .githooks
+# Skip once with: git push --no-verify
+npm test & t=$!
+npm run check || { wait $t; exit 1; }
+wait $t
